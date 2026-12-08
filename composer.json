@@ -1,0 +1,41 @@
+{
+    "name": "onebyphantom/argus-apm",
+    "description": "Argus application monitoring for PHP: requests, errors, logs, database and HTTP calls, sent to your Argus workspace. Laravel and Symfony with no code change.",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "keywords": [
+        "apm",
+        "monitoring",
+        "observability",
+        "opentelemetry",
+        "laravel",
+        "symfony"
+    ],
+    "homepage": "https://apm.onebyphantom.com/php/",
+    "require": {
+        "php": "^8.2",
+        "ext-curl": "*",
+        "ext-zlib": "*"
+    },
+    "suggest": {
+        "ext-apcu": "not needed; Argus keeps its shared state in files"
+    },
+    "autoload": {
+        "psr-4": {
+            "Argus\\Apm\\": "src/"
+        },
+        "files": [
+            "src/register.php"
+        ]
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Argus\\Apm\\Laravel\\ArgusServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
