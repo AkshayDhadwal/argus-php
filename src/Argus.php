@@ -12,7 +12,7 @@ namespace Argus\Apm;
  */
 final class Argus
 {
-    public const VERSION = '0.1.2';
+    public const VERSION = '0.1.3';
     /** The longest Argus delays the end of a script or the worker after a request: 2 s, even when Argus hangs. */
     public const EXIT_FLUSH_MS = 2000;
 

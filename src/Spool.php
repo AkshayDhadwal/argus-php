@@ -313,9 +313,12 @@ final class Spool
         $out = [['name' => 'http.server.request.duration', 'unit' => 's', 'description' => 'Duration of HTTP server requests',
             'type' => 'histogram', 'bounds' => self::BOUNDS, 'points' => $points]];
 
-        // CPU the pool's requests used since the last report, as a share of the host's cores.
-        $since = (float) (($nowNs - ($state['metrics_at'] ?? $state['start'] ?? $nowNs)) / 1e9);
-        if ($since > 0) {
+        // CPU the pool's requests used since the last report, as a share of the host's cores. Not on the first report, and not over
+        // an interval too short to mean anything: the CPU of every request so far is summed, but the clock only started when the
+        // requests were aggregated, so the quotient is huge and was clamped to 100% (ticket #168, a false CPU warning after every
+        // deploy). A report without the number is honest; a report of 100% is not.
+        $since = (float) (($nowNs - ($state['metrics_at'] ?? $nowNs)) / 1e9);
+        if (isset($state['metrics_at']) && $since >= 1.0) {
             $out[] = ['name' => 'process.cpu.utilization', 'unit' => '1', 'type' => 'gauge',
                 'points' => [[[], \min(1.0, (float) ($state['cpu'] ?? 0.0) / $since / Runtime::cores())]]];
         }
