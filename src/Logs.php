@@ -40,6 +40,21 @@ final class Logs
         return $severity >= 17 || ($c->captureLogs && $severity >= $c->logLevel);
     }
 
+    private const MASK = '[REDACTED]';
+
+    /**
+     * Whether a context key or placeholder name says its value is a secret (password, token, api_key, authorization...):
+     * words split on . _ - and at CamelCase, as the Argus server does. Such values are never put into a message or sent.
+     */
+    public static function isSecretName(string $name): bool
+    {
+        $n = \strtolower((string) \preg_replace('/([a-z0-9])([A-Z])/', '$1_$2', $name));
+        if (\in_array($n, ['gen_ai.token.type', 'token.type', 'token_type', 'gen_ai_token_type'], true)) {
+            return false;
+        }
+        return \preg_match('/(^|[._\-])(password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?|authorization|cookie|set-cookie|auth[_-]?token|client[_-]?secret)($|[._\-])/', $n) === 1;
+    }
+
     /**
      * A PSR-3 record: "{placeholder}" values filled in, scalar context values as attributes, an exception in
      * context['exception'] reported as the error (once).
@@ -56,6 +71,9 @@ final class Logs
         if (\str_contains($message, '{')) {
             $message = \preg_replace_callback('/\{([A-Za-z0-9_.]+)\}/', static function ($m) use ($context) {
                 $v = $context[$m[1]] ?? null;
+                if ($v !== null && self::isSecretName($m[1])) {
+                    return self::MASK; // "{password}" must not put the password into the message
+                }
                 return $v === null || \is_array($v) || (\is_object($v) && !$v instanceof \Stringable) ? $m[0] : (string) $v;
             }, $message) ?? $message;
         }
@@ -65,7 +83,7 @@ final class Logs
             if ($k === 'exception' && $v instanceof \Throwable) {
                 $exception = $v;
             } elseif (\is_scalar($v) || $v instanceof \Stringable) {
-                $attrs[(string) $k] = \is_string($v) || \is_scalar($v) ? $v : (string) $v;
+                $attrs[(string) $k] = self::isSecretName((string) $k) ? self::MASK : (\is_string($v) || \is_scalar($v) ? $v : (string) $v);
             }
         }
         $isError = false;
