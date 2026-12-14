@@ -12,7 +12,7 @@ namespace Argus\Apm;
  */
 final class Argus
 {
-    public const VERSION = '0.1.1';
+    public const VERSION = '0.1.2';
     /** The longest Argus delays the end of a script or the worker after a request: 2 s, even when Argus hangs. */
     public const EXIT_FLUSH_MS = 2000;
 
@@ -119,7 +119,7 @@ final class Argus
             return $fn($s);
         } catch (\Throwable $e) {
             $s->addException($e);
-            $s->fail($e->getMessage());
+            $s->fail(Errors::message($e));
             throw $e;
         } finally {
             Recorder::pop($s);

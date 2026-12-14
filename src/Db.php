@@ -53,7 +53,7 @@ final class Db
             return;
         }
         if ($error !== null) {
-            $s->setAttribute('error.type', $error::class)->fail($error->getMessage());
+            $s->setAttribute('error.type', $error::class)->fail(Errors::message($error));
         }
         $s->end = $end;
         Recorder::done($s);

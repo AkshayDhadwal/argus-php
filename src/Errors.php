@@ -27,14 +27,46 @@ final class Errors
 
     private const FATAL = \E_ERROR | \E_PARSE | \E_CORE_ERROR | \E_COMPILE_ERROR | \E_USER_ERROR | \E_RECOVERABLE_ERROR;
 
+    /**
+     * The message to report for an exception. Laravel's QueryException writes the query's BOUND VALUES into its message
+     * ("... SQL: select * from users where email = 'ada@example.com'"), and PostgreSQL adds the offending row ("DETAIL: Key
+     * (email)=(ada@example.com) already exists"). Both are customer data, so for a database exception the SQL is reported with
+     * its placeholders (getSql()) and the driver's DETAIL line is dropped.
+     */
+    public static function message(\Throwable $e): string
+    {
+        $m = $e->getMessage();
+        if (!\is_a($e, 'Illuminate\\Database\\QueryException') || !\method_exists($e, 'getSql')) {
+            return $m;
+        }
+        $cut = \strrpos($m, ' (Connection:');
+        $head = $cut !== false ? \substr($m, 0, $cut) : ($e->getPrevious()?->getMessage() ?? '');
+        $head = \preg_replace('/\s*DETAIL:.*$/s', '', $head) ?? $head;
+        $conn = \method_exists($e, 'getConnectionName') ? (string) $e->getConnectionName() : '';
+        return $head . ' (' . ($conn !== '' ? 'Connection: ' . $conn . ', ' : '') . 'SQL: ' . $e->getSql() . ')';
+    }
+
+    /** (string) $e with the message replaced by the reported one; the chain of previous exceptions is shown as PHP prints it. */
+    public static function render(\Throwable $e): string
+    {
+        $text = (string) $e;
+        $m = $e->getMessage();
+        $safe = self::message($e);
+        if ($safe !== $m && $m !== '') {
+            $text = \str_replace($m, $safe, $text);
+        }
+        // the driver's own exception is in the chain too: its DETAIL line holds the row
+        return \str_contains($text, 'SQLSTATE[') ? (\preg_replace('/\bDETAIL:[^\n]*/', 'DETAIL: [REDACTED]', $text) ?? $text) : $text;
+    }
+
     /** @return array<string, mixed> */
     public static function attributes(\Throwable $e): array
     {
         return [
             'event.name' => 'exception',
             'exception.type' => $e::class,
-            'exception.message' => $e->getMessage(),
-            'exception.stacktrace' => (string) $e,
+            'exception.message' => self::message($e),
+            'exception.stacktrace' => self::render($e),
         ];
     }
 
@@ -75,11 +107,11 @@ final class Errors
     /** @param array<string, mixed> $extra */
     public static function capture(\Throwable $e, bool $fatal = false, array $extra = []): bool
     {
-        if (!self::enabled() || self::seen($e::class, $e->getMessage())) {
+        if (!self::enabled() || self::seen($e::class, self::message($e))) {
             return false;
         }
         Recorder::current()?->addException($e);
-        Recorder::log($fatal ? 21 : 17, $e::class . ': ' . $e->getMessage(), self::attributes($e) + $extra, 'Argus.Apm', true);
+        Recorder::log($fatal ? 21 : 17, $e::class . ': ' . self::message($e), self::attributes($e) + $extra, 'Argus.Apm', true);
         return true;
     }
 

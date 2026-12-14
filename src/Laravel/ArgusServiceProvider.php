@@ -125,7 +125,7 @@ final class ArgusServiceProvider extends ServiceProvider
         $target = $span ?? Recorder::root();
         if ($failed !== null) {
             Errors::capture($failed);
-            $target?->fail($failed->getMessage());
+            $target?->fail(\Argus\Apm\Errors::message($failed));
         }
         if ($span !== null) {
             Recorder::pop($span);
@@ -164,7 +164,7 @@ final class ArgusServiceProvider extends ServiceProvider
                 },
                 static function ($reason) use ($s) {
                     $s->setAttribute('error.type', \is_object($reason) ? $reason::class : 'error');
-                    $s->fail($reason instanceof \Throwable ? $reason->getMessage() : '');
+                    $s->fail($reason instanceof \Throwable ? \Argus\Apm\Errors::message($reason) : '');
                     Recorder::done($s);
                     return \GuzzleHttp\Promise\Create::rejectionFor($reason);
                 },

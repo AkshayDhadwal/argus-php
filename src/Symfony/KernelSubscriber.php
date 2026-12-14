@@ -109,7 +109,7 @@ final class KernelSubscriber implements EventSubscriberInterface
                 $error = \array_values($error->getWrappedExceptions())[0] ?? $error;
             }
             Errors::capture($error);
-            Recorder::root()?->fail($error->getMessage());
+            Recorder::root()?->fail(\Argus\Apm\Errors::message($error));
         }
         Argus::endTrace();
     }

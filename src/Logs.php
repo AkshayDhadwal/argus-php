@@ -86,14 +86,22 @@ final class Logs
                 $attrs[(string) $k] = self::isSecretName((string) $k) ? self::MASK : (\is_string($v) || \is_scalar($v) ? $v : (string) $v);
             }
         }
+        if ($exception !== null) {
+            // Laravel's own error reporting logs "$e->getMessage()" as the message text: with the exception's values in it.
+            $raw = $exception->getMessage();
+            $safe = Errors::message($exception);
+            if ($raw !== '' && $safe !== $raw) {
+                $message = \str_replace($raw, $safe, $message);
+            }
+        }
         $isError = false;
-        if ($exception !== null && $sev >= 17 && (Argus::config()?->captureErrors ?? true) && !Errors::isClientError($exception) && !Errors::seen($exception::class, $exception->getMessage())) {
+        if ($exception !== null && $sev >= 17 && (Argus::config()?->captureErrors ?? true) && !Errors::isClientError($exception) && !Errors::seen($exception::class, Errors::message($exception))) {
             $attrs = Errors::attributes($exception) + $attrs;
             Recorder::current()?->addException($exception);
             $isError = true;
         }
         if ($message === '' && $exception !== null) {
-            $message = $exception::class . ': ' . $exception->getMessage();
+            $message = $exception::class . ': ' . Errors::message($exception);
         }
         Recorder::log($sev, $message, $attrs, $category, $isError);
     }
