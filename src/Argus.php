@@ -12,11 +12,13 @@ namespace Argus\Apm;
  */
 final class Argus
 {
-    public const VERSION = '0.1.3';
+    public const VERSION = '0.1.4';
     /** The longest Argus delays the end of a script or the worker after a request: 2 s, even when Argus hangs. */
     public const EXIT_FLUSH_MS = 2000;
 
     private static bool $started = false;
+    /** A worker serving many requests (Laravel Octane): each request is sent when it ends; the response is not "finished" early. */
+    private static bool $worker = false;
     /** Freed when the script ends, so Argus can record a fatal "Allowed memory size exhausted" error. */
     private static ?string $reserve = null;
     /** @var array<string, mixed> */
@@ -161,6 +163,7 @@ final class Argus
     public static function finish(): void
     {
         self::$reserve = null;
+        self::makeRoomAfterMemoryExhaustion();
         try {
             $fatal = Errors::fromShutdown(\error_get_last());
             $status = null;
@@ -172,6 +175,41 @@ final class Argus
         } catch (\Throwable $e) {
             Log::debug('could not finish: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * A script that died of "Allowed memory size exhausted" still holds what it allocated while the shutdown functions run, so
+     * the 64 KB reserve is not enough to encode and send what Argus recorded: Argus itself ran out of memory there, printed a
+     * second fatal error and lost the first (#163). The limit is raised by 64 MB for this last step; PHP's own error output and
+     * the exit code are unchanged.
+     */
+    private static function makeRoomAfterMemoryExhaustion(): void
+    {
+        try {
+            $last = \error_get_last();
+            if ($last === null || !($last['type'] & \E_ERROR) || !\str_starts_with($last['message'], 'Allowed memory size')) {
+                return;
+            }
+            $limit = \trim((string) \ini_get('memory_limit'));
+            if ($limit === '' || $limit === '-1') {
+                return;
+            }
+            $bytes = (int) $limit * match (\strtolower(\substr($limit, -1))) {
+                'g' => 1 << 30,
+                'm' => 1 << 20,
+                'k' => 1 << 10,
+                default => 1,
+            };
+            @\ini_set('memory_limit', (string) ($bytes + 64 * 1024 * 1024));
+        } catch (\Throwable) {
+            // best effort
+        }
+    }
+
+    /** @internal The process serves many requests (Laravel Octane). */
+    public static function worker(): void
+    {
+        self::$worker = true;
     }
 
     /** @internal A Laravel queue job, or another unit of work in a long-running process, has ended. */
@@ -210,7 +248,7 @@ final class Argus
             $spool->flush(self::EXIT_FLUSH_MS, wait: true, force: true);
         } elseif ($spool->due($data['error'] || self::serverless(), $c->flushIntervalMs)) {
             // Not on Lambda: the response ends the invocation there, and the process is frozen until the next one.
-            if (!$cli && !self::serverless()) {
+            if (!$cli && !self::serverless() && !self::$worker) {
                 self::finishResponse();
             }
             $spool->flush(self::EXIT_FLUSH_MS, wait: self::serverless(), force: self::serverless());

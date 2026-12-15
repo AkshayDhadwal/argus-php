@@ -38,8 +38,7 @@ final class ArgusServiceProvider extends ServiceProvider
     {
         $events = $this->app['events'];
         if (isset($_SERVER['LARAVEL_OCTANE']) || isset($_ENV['LARAVEL_OCTANE'])) {
-            \Argus\Apm\Log::warn('Laravel Octane is not supported yet: its requests are not traced or counted; logs, errors and '
-                . 'queue jobs are sent. Run the app under PHP-FPM for request monitoring');
+            self::octane($events);
         }
 
         $events->listen('Illuminate\Foundation\Http\Events\RequestHandled', static function ($e): void {
@@ -98,13 +97,35 @@ final class ArgusServiceProvider extends ServiceProvider
         $events->listen('Illuminate\Queue\Events\Looping', static fn () => self::endFailedJob());
         $events->listen('Illuminate\Queue\Events\WorkerStopping', static fn () => self::endFailedJob());
 
-        // A job queued in a request continues the request's trace when a worker runs it.
-        if (\method_exists($q = $this->app['queue'], 'createPayloadUsing')) {
-            $q::createPayloadUsing(static function () {
+        // A job queued in a request continues the request's trace when a worker runs it. The callback is registered on
+        // Illuminate\Queue\Queue, where every Laravel version keeps it (the manager's method of the same name is an instance
+        // method that only forwards there: calling it as a static one raised an Error, and with it "integration off", #162).
+        if (\class_exists('Illuminate\Queue\Queue') && \method_exists('Illuminate\Queue\Queue', 'createPayloadUsing')) {
+            \Illuminate\Queue\Queue::createPayloadUsing(static function () {
                 $cur = Recorder::current();
                 return $cur === null ? [] : ['argus_traceparent' => $cur->traceparent(Argus::traceSampled())];
             });
         }
+    }
+
+    /**
+     * Laravel Octane (#169): the worker lives across requests, so PHP's shutdown, where a request ends under PHP-FPM, never
+     * comes. Each request is a trace of its own: begun when Octane receives it, spooled when Octane has answered it (flushed
+     * when due, at once after an error). What the worker logged while booting is kept for the first one.
+     */
+    private static function octane($events): void
+    {
+        Argus::worker();
+        Recorder::abandon();
+        $events->listen('Laravel\Octane\Events\RequestReceived', static function ($e): void {
+            $r = $e->request;
+            Recorder::beginHttp($r->getMethod(), $r->getPathInfo(), $r->getScheme(), (string) $r->getHost(), null,
+                (string) $r->headers->get('traceparent', ''));
+        });
+        foreach (['RequestTerminated', 'TaskTerminated', 'TickTerminated'] as $name) {
+            $events->listen('Laravel\\Octane\\Events\\' . $name, static fn () => Argus::endTrace());
+        }
+        $events->listen('Laravel\Octane\Events\WorkerStopping', static fn () => Argus::flush(2.0));
     }
 
     private static bool $failedOpen = false;

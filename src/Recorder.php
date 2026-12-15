@@ -61,18 +61,38 @@ final class Recorder
     {
         $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
         $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-        $path = (string) (\parse_url($uri, \PHP_URL_PATH) ?: '/');
         $start = isset($_SERVER['REQUEST_TIME_FLOAT']) ? Clock::fromSeconds((float) $_SERVER['REQUEST_TIME_FLOAT']) : Clock::now();
-        $s = self::begin($method, Otlp::KIND_SERVER, (string) ($_SERVER['HTTP_TRACEPARENT'] ?? ''), $start);
         $host = (string) ($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? '');
+        self::beginHttp($method, (string) (\parse_url($uri, \PHP_URL_PATH) ?: '/'),
+            (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http', $host,
+            isset($_SERVER['SERVER_PROTOCOL']) ? (string) \preg_replace('#^HTTP/#', '', (string) $_SERVER['SERVER_PROTOCOL']) : null,
+            (string) ($_SERVER['HTTP_TRACEPARENT'] ?? ''), $start);
+    }
+
+    /** A web request as a SERVER span: from PHP's globals (beginRequest), or from the request a long-running worker (Octane) received. */
+    public static function beginHttp(string $method, string $path, string $scheme, string $host, ?string $protocol, string $traceparent, ?int $start = null): void
+    {
+        $s = self::begin($method, Otlp::KIND_SERVER, $traceparent, $start);
         $s->attributes = [
             'http.request.method' => $method,
             'url.path' => $path,
-            'url.scheme' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http',
+            'url.scheme' => $scheme,
             'server.address' => $host === '' ? null : (string) \preg_replace('/:\d+$/', '', $host),
-            'network.protocol.version' => isset($_SERVER['SERVER_PROTOCOL']) ? \preg_replace('#^HTTP/#', '', (string) $_SERVER['SERVER_PROTOCOL']) : null,
+            'network.protocol.version' => $protocol,
         ];
         self::$http = ['method' => $method, 'route' => null, 'status' => null];
+    }
+
+    /** Drops the trace begun when PHP started (a long-running worker's boot is not a request); log records so far are kept. */
+    public static function abandon(): void
+    {
+        self::$root = null;
+        self::$stack = [];
+        self::$done = [];
+        self::$http = null;
+        self::$late = null;
+        self::$hasError = false;
+        Errors::reset();
     }
 
     /** Starts a trace (a request, a queue job). */

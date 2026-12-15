@@ -63,8 +63,11 @@ error. Request metrics are added up across the pool, which reports as one instan
 - **Apache with mod_php** has no `fastcgi_finish_request`: the batch is sent before the connection closes, which adds
   the send time (a few milliseconds) to one request every 5 s. PHP-FPM (behind nginx, Apache or Caddy) and
   FrankenPHP's classic mode don't have this.
-- **Laravel Octane, RoadRunner, Swoole, FrankenPHP's worker mode** keep the app in memory between requests: requests
-  are not traced or counted there yet (logs, errors and jobs are). Argus says so once.
+- **Laravel Octane** (FrankenPHP, Swoole, RoadRunner) keeps the app in memory between requests: each request is a trace of
+  its own, sent when it has been answered (at once after an error, otherwise every `ARGUS_FLUSH_INTERVAL_MS`, 5 s; set it to
+  0 to send after every request), and the worker's last data is sent when it stops. Tested with FrankenPHP. Other worker
+  modes (plain FrankenPHP worker scripts, RoadRunner without Octane) are not covered yet: logs and errors there wait for the
+  process to end.
 - **CLI scripts and commands** send what they recorded when they end (2 s at most); `queue:work` and
   `messenger:consume` send after each job.
 - **Serverless (Bref on AWS Lambda):** detected; everything is sent before each invocation returns. Not tested on
